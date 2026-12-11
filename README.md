@@ -1,5 +1,7 @@
 # sesame
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/rwendell/sesame.svg)](https://pkg.go.dev/github.com/rwendell/sesame)
+
 Age-encrypted secrets for the shell, with prefix-aware completion. `sesame` is
 the full command; `sm` is an optional short alias.
 
