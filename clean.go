@@ -11,6 +11,7 @@ import (
 
 func newCleanCmd(v vault) *cobra.Command {
 	var dryRun bool
+	var verbose bool
 
 	cmd := &cobra.Command{
 		Use:               "clean [name...]",
@@ -21,8 +22,10 @@ func newCleanCmd(v vault) *cobra.Command {
 
 With no names, every secret in the vault is checked. Binary values are skipped,
 and PEM keys/certificates keep one trailing newline. Changes are re-encrypted in
-place and the post-store hook runs for each changed secret. Use --dry-run to see
-what would change without writing.`,
+place and the post-store hook runs for each changed secret.
+
+Nothing is printed by default. Pass -v to list each changed secret, or --dry-run
+to preview without writing.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
 			if len(names) == 0 {
@@ -33,6 +36,7 @@ what would change without writing.`,
 				}
 			}
 
+			show := verbose || dryRun
 			changed := 0
 			failed := false
 			for _, name := range names {
@@ -48,7 +52,9 @@ what would change without writing.`,
 					continue
 				}
 				if bytes.IndexByte(value, 0) >= 0 || !utf8.Valid(value) {
-					fmt.Fprintf(cmd.ErrOrStderr(), "skipped %s: binary value\n", name)
+					if show {
+						fmt.Fprintf(cmd.ErrOrStderr(), "skipped %s: binary value\n", name)
+					}
 					continue
 				}
 				if len(trimmed) == 0 {
@@ -57,12 +63,14 @@ what would change without writing.`,
 					continue
 				}
 
-				verb := "cleaned"
-				if dryRun {
-					verb = "would clean"
+				if show {
+					verb := "cleaned"
+					if dryRun {
+						verb = "would clean"
+					}
+					fmt.Fprintf(cmd.OutOrStdout(), "%s %s: removed %d CR, %d LF\n",
+						verb, name, removedCR, removedLF)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %s: removed %d CR, %d LF\n",
-					verb, name, removedCR, removedLF)
 				changed++
 				if dryRun {
 					continue
@@ -75,10 +83,12 @@ what would change without writing.`,
 				runPostStore(v.path(name), name, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 
-			if dryRun {
-				fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) would be cleaned\n", changed)
-			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) cleaned\n", changed)
+			if show {
+				if dryRun {
+					fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) would be cleaned\n", changed)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "%d secret(s) cleaned\n", changed)
+				}
 			}
 			if failed {
 				return errors.New("some secrets could not be cleaned")
@@ -88,6 +98,7 @@ what would change without writing.`,
 	}
 
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report changes without writing")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show each changed secret")
 	return cmd
 }
 

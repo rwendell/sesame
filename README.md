@@ -14,16 +14,17 @@ sm env                          # export statements for mapped keys
 sm env openrouter               # filter by name
 sm push-gh my-token MY_TOKEN --repo rwendell/dotfiles
 sm clean --dry-run              # show trailing CR/LF removals
-sm clean                        # strip trailing CR/LF from text secrets
+sm clean -v                     # strip and list each changed secret
+sm clean                        # strip, silent
 ```
 
 `get`, `store`, `env` and the first argument of `push-gh` complete from the
 vault, filtered by prefix.
 
-`clean` removes trailing carriage returns and newlines from text secrets. It
-skips binary values, re-encrypts changed files in place, and runs the post-store
-hook. PEM keys and certificates keep one trailing newline. Use
-`sm clean --dry-run` to preview.
+`clean` removes trailing carriage returns and newlines from text secrets. It is
+silent by default; `-v` lists each changed secret and `--dry-run` previews
+without writing. Binary values are skipped, PEM keys and certificates keep one
+trailing newline, and changed files are re-encrypted in place.
 
 ## Vault
 
