@@ -1,4 +1,4 @@
-package main
+package vault
 
 import (
 	"errors"
@@ -13,29 +13,37 @@ import (
 	"filippo.io/age"
 )
 
-// The vault below is deliberately manager-agnostic: it is just a directory of
-// age files. Identity discovery knows a few common locations, and syncing to a
-// dotfiles manager is an optional post-store hook.
+// The vault is deliberately manager-agnostic: it is just a directory of age
+// files. Identity discovery knows a few common locations, and syncing to a
+// dotfiles manager is an optional post-store hook in the CLI.
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-type vault struct {
-	dir       string
-	identity  string
-	recipient string
+// Vault is a directory of age-encrypted secret files.
+type Vault struct {
+	Dir       string
+	Identity  string
+	Recipient string
 }
 
-func defaultVault() vault {
+// Default returns the vault configured by the environment and common identity
+// locations.
+func Default() Vault {
 	home, _ := os.UserHomeDir()
 	dir := os.Getenv("SECRETS_DIR")
 	if dir == "" {
 		dir = filepath.Join(home, ".secrets")
 	}
-	return vault{
-		dir:       dir,
-		identity:  resolveIdentity(home),
-		recipient: os.Getenv("AGE_RECIPIENT"),
+	return Vault{
+		Dir:       dir,
+		Identity:  resolveIdentity(home),
+		Recipient: os.Getenv("AGE_RECIPIENT"),
 	}
+}
+
+// ValidName reports whether name is a safe secret name.
+func ValidName(name string) bool {
+	return nameRE.MatchString(name)
 }
 
 // resolveIdentity returns the first explicitly configured identity, then the
@@ -61,21 +69,23 @@ func resolveIdentity(home string) string {
 	return candidates[0]
 }
 
-func (v vault) path(name string) string {
-	return filepath.Join(v.dir, name+".age")
+// Path returns the ciphertext path for name.
+func (v Vault) Path(name string) string {
+	return filepath.Join(v.Dir, name+".age")
 }
 
-func (v vault) ensureDir() error {
-	if err := os.MkdirAll(v.dir, 0o700); err != nil {
+// EnsureDir creates the vault directory with owner-only permissions.
+func (v Vault) EnsureDir() error {
+	if err := os.MkdirAll(v.Dir, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(v.dir, 0o700)
+	return os.Chmod(v.Dir, 0o700)
 }
 
-// names returns the secret names in the vault, sorted. A missing vault is an
+// Names returns the secret names in the vault, sorted. A missing vault is an
 // empty vault, so completion works before the first secret is stored.
-func (v vault) names() ([]string, error) {
-	entries, err := os.ReadDir(v.dir)
+func (v Vault) Names() ([]string, error) {
+	entries, err := os.ReadDir(v.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -94,8 +104,8 @@ func (v vault) names() ([]string, error) {
 	return names, nil
 }
 
-func (v vault) identities() ([]age.Identity, error) {
-	f, err := os.Open(v.identity)
+func (v Vault) identities() ([]age.Identity, error) {
+	f, err := os.Open(v.Identity)
 	if err != nil {
 		return nil, fmt.Errorf("age identity: %w", err)
 	}
@@ -103,20 +113,19 @@ func (v vault) identities() ([]age.Identity, error) {
 
 	identities, err := age.ParseIdentities(f)
 	if err != nil {
-		return nil, fmt.Errorf("age identity %s: %w", v.identity, err)
+		return nil, fmt.Errorf("age identity %s: %w", v.Identity, err)
 	}
 	if len(identities) == 0 {
-		return nil, fmt.Errorf("age identity %s contains no identities", v.identity)
+		return nil, fmt.Errorf("age identity %s contains no identities", v.Identity)
 	}
 	return identities, nil
 }
 
-// encryptionRecipient uses AGE_RECIPIENT when set, otherwise derives the
-// recipient from the local identity so one config works for both reading and
-// writing.
-func (v vault) encryptionRecipient() (age.Recipient, error) {
-	if v.recipient != "" {
-		recipient, err := age.ParseX25519Recipient(v.recipient)
+// encryptionRecipient uses Recipient when set, otherwise derives the recipient
+// from the local identity so one config works for both reading and writing.
+func (v Vault) encryptionRecipient() (age.Recipient, error) {
+	if v.Recipient != "" {
+		recipient, err := age.ParseX25519Recipient(v.Recipient)
 		if err != nil {
 			return nil, fmt.Errorf("AGE_RECIPIENT: %w", err)
 		}
@@ -134,11 +143,12 @@ func (v vault) encryptionRecipient() (age.Recipient, error) {
 	return nil, errors.New("no recipient: set AGE_RECIPIENT or use an X25519 age identity")
 }
 
-func (v vault) get(name string) ([]byte, error) {
-	if !nameRE.MatchString(name) {
+// Get decrypts a secret.
+func (v Vault) Get(name string) ([]byte, error) {
+	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid name %q: use letters, numbers, dot, underscore or dash", name)
 	}
-	f, err := os.Open(v.path(name))
+	f, err := os.Open(v.Path(name))
 	if err != nil {
 		return nil, err
 	}
@@ -159,13 +169,13 @@ func (v vault) get(name string) ([]byte, error) {
 	return value, nil
 }
 
-// store encrypts value and moves it into place atomically. Plaintext stays in
+// Store encrypts value and moves it into place atomically. Plaintext stays in
 // memory; only ciphertext is written to disk.
-func (v vault) store(name string, value []byte) error {
-	if !nameRE.MatchString(name) {
+func (v Vault) Store(name string, value []byte) error {
+	if !ValidName(name) {
 		return fmt.Errorf("invalid name %q: use letters, numbers, dot, underscore or dash", name)
 	}
-	if err := v.ensureDir(); err != nil {
+	if err := v.EnsureDir(); err != nil {
 		return err
 	}
 	recipient, err := v.encryptionRecipient()
@@ -173,7 +183,7 @@ func (v vault) store(name string, value []byte) error {
 		return err
 	}
 
-	tmp, err := os.CreateTemp(v.dir, "."+name+".*.tmp")
+	tmp, err := os.CreateTemp(v.Dir, "."+name+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -206,14 +216,9 @@ func (v vault) store(name string, value []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, v.path(name)); err != nil {
+	if err := os.Rename(tmpName, v.Path(name)); err != nil {
 		return err
 	}
 	moved = true
-	return os.Chmod(v.path(name), 0o600)
-}
-
-// shQuote single-quotes a value for POSIX shells and fish.
-func shQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return os.Chmod(v.Path(name), 0o600)
 }

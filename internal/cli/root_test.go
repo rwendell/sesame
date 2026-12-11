@@ -1,0 +1,113 @@
+package cli
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+func TestPostStoreHook(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "hook-arg")
+	script := filepath.Join(dir, "hook.sh")
+	body := "#!/bin/sh\nprintf '%s' \"$1\" > " + shQuote(target) + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SESAME_POST_STORE", shQuote(script))
+
+	path := filepath.Join(dir, "secret.age")
+	var stderr bytes.Buffer
+	runPostStore(path, "secret", io.Discard, &stderr)
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != path {
+		t.Fatalf("hook arg = %q, want %q", got, path)
+	}
+}
+
+func TestPostStoreHookFailureWarns(t *testing.T) {
+	t.Setenv("SESAME_POST_STORE", "false")
+	var stderr bytes.Buffer
+	runPostStore("path", "name", io.Discard, &stderr)
+	if !strings.Contains(stderr.String(), "warning: post-store hook failed") {
+		t.Fatalf("stderr = %q, want warning", stderr.String())
+	}
+}
+
+func TestCompleteNames(t *testing.T) {
+	v := newTestVault(t)
+	for _, name := range []string{"openrouter-key", "openrouter-old", "supermemory-apikey"} {
+		if err := v.Store(name, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, directive := completeNames(v)(nil, nil, "open")
+	if directive != cobra.ShellCompDirectiveNoFileComp {
+		t.Fatalf("directive = %v", directive)
+	}
+	want := []string{"openrouter-key", "openrouter-old"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestEnvOutput(t *testing.T) {
+	v := newTestVault(t)
+	if err := v.Store("openrouter-key", []byte("sk-test\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	envFile := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(envFile, []byte("openrouter-key=OPENROUTER_API_KEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SESAME_ENV_FILE", envFile)
+
+	stdout, stderr, err := runRoot(t, v, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stderr != "" {
+		t.Fatalf("unexpected stderr: %s", stderr)
+	}
+	want := "export OPENROUTER_API_KEY='sk-test'\n"
+	if stdout != want {
+		t.Fatalf("env output = %q, want %q", stdout, want)
+	}
+}
+
+func TestShQuote(t *testing.T) {
+	cases := map[string]string{
+		"abc":   "'abc'",
+		"a'b":   `'a'\''b'`,
+		"a b\n": "'a b\n'",
+	}
+	for in, want := range cases {
+		if got := shQuote(in); got != want {
+			t.Errorf("shQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	stdout, _, err := runRoot(t, newTestVault(t), "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "sesame version") {
+		t.Fatalf("version output = %q", stdout)
+	}
+}

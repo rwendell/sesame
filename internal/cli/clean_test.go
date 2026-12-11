@@ -1,16 +1,40 @@
-package main
+package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"filippo.io/age"
+
+	"github.com/rwendell/sesame/internal/vault"
 )
 
-func runRoot(t *testing.T, v vault, args ...string) (string, string, error) {
+func newTestVault(t *testing.T) vault.Vault {
 	t.Helper()
-	t.Setenv("SECRETS_DIR", v.dir)
-	t.Setenv("AGE_IDENTITY", v.identity)
-	t.Setenv("AGE_RECIPIENT", v.recipient)
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	identityPath := filepath.Join(dir, "key.txt")
+	if err := os.WriteFile(identityPath, []byte(identity.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return vault.Vault{
+		Dir:       filepath.Join(dir, "secrets"),
+		Identity:  identityPath,
+		Recipient: identity.Recipient().String(),
+	}
+}
+
+func runRoot(t *testing.T, v vault.Vault, args ...string) (string, string, error) {
+	t.Helper()
+	t.Setenv("SECRETS_DIR", v.Dir)
+	t.Setenv("AGE_IDENTITY", v.Identity)
+	t.Setenv("AGE_RECIPIENT", v.Recipient)
 	t.Setenv("SESAME_POST_STORE", "")
 
 	root := newRoot("sesame")
@@ -49,7 +73,7 @@ func TestTrimTrailingLineEndings(t *testing.T) {
 
 func TestCleanTrimsTrailingCRLF(t *testing.T) {
 	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\r\n")); err != nil {
+	if err := v.Store("token", []byte("secret\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,7 +88,7 @@ func TestCleanTrimsTrailingCRLF(t *testing.T) {
 		t.Fatalf("unexpected stderr: %s", stderr)
 	}
 
-	got, err := v.get("token")
+	got, err := v.Get("token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +99,7 @@ func TestCleanTrimsTrailingCRLF(t *testing.T) {
 
 func TestCleanTrimsTrailingLF(t *testing.T) {
 	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\n")); err != nil {
+	if err := v.Store("token", []byte("secret\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -90,7 +114,7 @@ func TestCleanTrimsTrailingLF(t *testing.T) {
 		t.Fatalf("unexpected stderr: %s", stderr)
 	}
 
-	got, err := v.get("token")
+	got, err := v.Get("token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +125,7 @@ func TestCleanTrimsTrailingLF(t *testing.T) {
 
 func TestCleanVerbose(t *testing.T) {
 	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\r\n")); err != nil {
+	if err := v.Store("token", []byte("secret\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,7 +146,7 @@ func TestCleanVerbose(t *testing.T) {
 
 func TestCleanDryRunDoesNotWrite(t *testing.T) {
 	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\r\n")); err != nil {
+	if err := v.Store("token", []byte("secret\r\n")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +158,7 @@ func TestCleanDryRunDoesNotWrite(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
-	got, err := v.get("token")
+	got, err := v.Get("token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +170,7 @@ func TestCleanDryRunDoesNotWrite(t *testing.T) {
 func TestCleanKeepsPEMFinalNewline(t *testing.T) {
 	v := newTestVault(t)
 	pem := []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
-	if err := v.store("key", pem); err != nil {
+	if err := v.Store("key", pem); err != nil {
 		t.Fatal(err)
 	}
 
@@ -161,7 +185,7 @@ func TestCleanKeepsPEMFinalNewline(t *testing.T) {
 		t.Fatalf("unexpected stderr: %s", stderr)
 	}
 
-	got, err := v.get("key")
+	got, err := v.Get("key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +197,7 @@ func TestCleanKeepsPEMFinalNewline(t *testing.T) {
 func TestCleanSkipsBinary(t *testing.T) {
 	v := newTestVault(t)
 	value := []byte{0, 1, 2, '\r', '\n'}
-	if err := v.store("blob", value); err != nil {
+	if err := v.Store("blob", value); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,7 +209,7 @@ func TestCleanSkipsBinary(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr)
 	}
 
-	got, err := v.get("blob")
+	got, err := v.Get("blob")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -7,9 +7,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"github.com/rwendell/sesame/internal/vault"
 )
 
-func newCleanCmd(v vault) *cobra.Command {
+func newCleanCmd(v vault.Vault) *cobra.Command {
 	var dryRun bool
 	var verbose bool
 
@@ -30,7 +32,7 @@ to preview without writing.`,
 			names := args
 			if len(names) == 0 {
 				var err error
-				names, err = v.names()
+				names, err = v.Names()
 				if err != nil {
 					return err
 				}
@@ -40,7 +42,7 @@ to preview without writing.`,
 			changed := 0
 			failed := false
 			for _, name := range names {
-				value, err := v.get(name)
+				value, err := v.Get(name)
 				if err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %v\n", name, err)
 					failed = true
@@ -75,12 +77,12 @@ to preview without writing.`,
 				if dryRun {
 					continue
 				}
-				if err := v.store(name, trimmed); err != nil {
+				if err := v.Store(name, trimmed); err != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %v\n", name, err)
 					failed = true
 					continue
 				}
-				runPostStore(v.path(name), name, cmd.OutOrStdout(), cmd.ErrOrStderr())
+				runPostStore(v.Path(name), name, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 
 			if show {

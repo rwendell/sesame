@@ -1,0 +1,271 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/rwendell/sesame/internal/vault"
+)
+
+// version is set at build time with:
+// -ldflags "-X github.com/rwendell/sesame/internal/cli.version=v0.1.0"
+var version = "dev"
+
+// Main runs the CLI.
+func Main() {
+	name := invokedName()
+	if err := newRoot(name).Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, name+":", err)
+		os.Exit(1)
+	}
+}
+
+// buildVersion falls back to the module version recorded by go install.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v := info.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return version
+}
+
+// invokedName keeps help and completion consistent whether the binary is run
+// as "sesame" or through the short "sm" symlink.
+func invokedName() string {
+	name := filepath.Base(os.Args[0])
+	if name == "sm" || name == "sesame" {
+		return name
+	}
+	return "sesame"
+}
+
+func newRoot(name string) *cobra.Command {
+	v := vault.Default()
+
+	root := &cobra.Command{
+		Use:           name,
+		Short:         "Age-encrypted secrets for the shell",
+		Version:       buildVersion(),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Long: `Manage the age-encrypted vault in ~/.secrets.
+
+Secrets are one file per name (<name>.age). The vault directory, age identity
+and recipient can be overridden with SECRETS_DIR, AGE_IDENTITY and
+AGE_RECIPIENT.
+
+After a successful store, SESAME_POST_STORE (if set) is run as a shell command
+with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
+	}
+
+	list := &cobra.Command{
+		Use:               "list",
+		Aliases:           []string{"ls"},
+		Short:             "List secret names",
+		Args:              cobra.NoArgs,
+		ValidArgsFunction: cobra.NoFileCompletions,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := v.EnsureDir(); err != nil {
+				return err
+			}
+			names, err := v.Names()
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				fmt.Fprintln(cmd.OutOrStdout(), name)
+			}
+			return nil
+		},
+	}
+
+	get := &cobra.Command{
+		Use:               "get <name>",
+		Short:             "Decrypt a secret to stdout",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNames(v),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			value, err := v.Get(args[0])
+			if errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("secret %q not found; run `%s list`", args[0], cmd.Root().Name())
+			}
+			if err != nil {
+				return err
+			}
+			_, err = cmd.OutOrStdout().Write(value)
+			return err
+		},
+	}
+
+	store := &cobra.Command{
+		Use:               "store <name>",
+		Short:             "Encrypt a secret from stdin or a hidden prompt",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNames(v),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if !vault.ValidName(name) {
+				return fmt.Errorf("invalid name %q: use letters, numbers, dot, underscore or dash", name)
+			}
+			value, err := readSecret(name)
+			if err != nil {
+				return err
+			}
+			if len(value) == 0 {
+				return errors.New("empty secret, aborting")
+			}
+			if err := v.Store(name, value); err != nil {
+				return err
+			}
+
+			path := v.Path(name)
+			runPostStore(path, name, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			fmt.Fprintf(cmd.ErrOrStderr(), "Stored encrypted: %s\n", path)
+			return nil
+		},
+	}
+
+	env := &cobra.Command{
+		Use:               "env [filter]",
+		Short:             "Print export statements for mapped keys",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeNames(v),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			filter := ""
+			if len(args) == 1 {
+				filter = args[0]
+			}
+			mappings, err := loadEnvMap()
+			if err != nil {
+				return err
+			}
+			names, err := v.Names()
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				varName, ok := mappings[name]
+				if !ok || (filter != "" && !strings.Contains(name, filter)) {
+					continue
+				}
+				value, err := v.Get(name)
+				if err != nil {
+					return err
+				}
+				// Command substitution strips trailing newlines from a
+				// secret, so match that instead of exporting one.
+				value = bytes.TrimRight(value, "\n")
+				fmt.Fprintf(cmd.OutOrStdout(), "export %s=%s\n", varName, shQuote(string(value)))
+			}
+			return nil
+		},
+	}
+
+	pushGH := &cobra.Command{
+		Use:                "push-gh <store-name> <gh-secret-name> [gh secret set flags...]",
+		Short:              "Push a secret to GitHub Actions without printing it",
+		DisableFlagParsing: true,
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+			if len(args) == 0 {
+				return completeNames(v)(cmd, args, toComplete)
+			}
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+				return cmd.Help()
+			}
+			if len(args) < 2 {
+				return fmt.Errorf("usage: %s push-gh <store-name> <gh-secret-name> [gh secret set flags...]", cmd.Root().Name())
+			}
+			value, err := v.Get(args[0])
+			if errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("secret %q not found; run `%s list`", args[0], cmd.Root().Name())
+			}
+			if err != nil {
+				return err
+			}
+
+			gh := exec.Command("gh", append([]string{"secret", "set", args[1]}, args[2:]...)...)
+			gh.Stdin = bytes.NewReader(value)
+			gh.Stdout = cmd.OutOrStdout()
+			gh.Stderr = cmd.ErrOrStderr()
+			if err := gh.Run(); err != nil {
+				return fmt.Errorf("gh secret set: %w", err)
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Pushed %q -> secret %q %s\n", args[0], args[1], strings.Join(args[2:], " "))
+			return nil
+		},
+	}
+
+	root.AddCommand(list, get, store, env, pushGH, newCleanCmd(v))
+	return root
+}
+
+func readSecret(name string) ([]byte, error) {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintf(os.Stderr, "Paste secret for %q (hidden, Enter to finish): ", name)
+		value, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+		return value, err
+	}
+	return io.ReadAll(os.Stdin)
+}
+
+// runPostStore notifies an optional dotfiles manager. The hook is a shell
+// command; the stored path is appended and also exposed as SESAME_PATH.
+func runPostStore(path, name string, stdout, stderr io.Writer) {
+	hook := os.Getenv("SESAME_POST_STORE")
+	if hook == "" {
+		return
+	}
+	cmd := exec.Command("sh", "-c", hook+` "$SESAME_PATH"`)
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "SESAME_PATH=") || strings.HasPrefix(entry, "SESAME_NAME=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = append(env, "SESAME_PATH="+path, "SESAME_NAME="+name)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(stderr, "warning: post-store hook failed: %v\n", err)
+	}
+}
+
+func completeNames(v vault.Vault) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		names, err := v.Names()
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveError
+		}
+		out := make([]string, 0, len(names))
+		for _, name := range names {
+			if strings.HasPrefix(name, toComplete) {
+				out = append(out, name)
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+// shQuote single-quotes a value for POSIX shells and fish.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

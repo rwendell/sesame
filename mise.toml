@@ -1,0 +1,23 @@
+[tools]
+go = "latest"
+
+[tasks.fmt]
+run = "go fmt ./..."
+
+[tasks.fmtcheck]
+run = 'test -z "$(gofmt -l .)"'
+
+[tasks.vet]
+run = "go vet ./..."
+
+[tasks.test]
+run = "go test ./..."
+
+[tasks.check]
+depends = ["fmtcheck", "vet", "test"]
+
+[tasks.build]
+run = "go build -o bin/sesame ."
+
+[tasks.tidy]
+run = "go mod tidy"
