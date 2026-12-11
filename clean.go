@@ -11,21 +11,18 @@ import (
 
 func newCleanCmd(v vault) *cobra.Command {
 	var dryRun bool
-	var stripLF bool
 
 	cmd := &cobra.Command{
 		Use:               "clean [name...]",
-		Short:             "Strip trailing carriage returns from text secrets",
+		Short:             "Strip trailing CR/LF from text secrets",
 		Args:              cobra.ArbitraryArgs,
 		ValidArgsFunction: completeNames(v),
-		Long: `Remove trailing carriage returns from text secrets.
+		Long: `Remove trailing carriage returns and newlines from text secrets.
 
-With no names, every secret in the vault is checked. Binary values are skipped.
-Changes are re-encrypted in place and the post-store hook runs for each changed
-secret. Use --dry-run to see what would change without writing.
-
-Trailing newlines are preserved by default because some keys require one. Pass
---lf to strip those too; PEM keys and certificates keep one newline.`,
+With no names, every secret in the vault is checked. Binary values are skipped,
+and PEM keys/certificates keep one trailing newline. Changes are re-encrypted in
+place and the post-store hook runs for each changed secret. Use --dry-run to see
+what would change without writing.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			names := args
 			if len(names) == 0 {
@@ -46,7 +43,7 @@ Trailing newlines are preserved by default because some keys require one. Pass
 					continue
 				}
 
-				trimmed, removedCR, removedLF := trimTrailingLineEndings(value, stripLF && !looksLikePEM(value))
+				trimmed, removedCR, removedLF := trimTrailingLineEndings(value, !looksLikePEM(value))
 				if len(trimmed) == len(value) {
 					continue
 				}
@@ -91,7 +88,6 @@ Trailing newlines are preserved by default because some keys require one. Pass
 	}
 
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report changes without writing")
-	cmd.Flags().BoolVar(&stripLF, "lf", false, "also strip trailing newlines (PEM keys keep one)")
 	return cmd
 }
 
@@ -99,8 +95,8 @@ func looksLikePEM(value []byte) bool {
 	return bytes.HasPrefix(value, []byte("-----BEGIN ")) && bytes.Contains(value, []byte("-----END "))
 }
 
-// trimTrailingLineEndings removes CRs from the trailing CR/LF run. Newlines are
-// kept unless stripLF is set, because some key formats require a final newline.
+// trimTrailingLineEndings removes the trailing CR/LF run. When stripLF is false,
+// newlines are kept because some key formats require a final newline.
 func trimTrailingLineEndings(value []byte, stripLF bool) (trimmed []byte, cr, lf int) {
 	cut := len(value)
 	for cut > 0 && (value[cut-1] == '\r' || value[cut-1] == '\n') {

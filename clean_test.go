@@ -25,30 +25,29 @@ func runRoot(t *testing.T, v vault, args ...string) (string, string, error) {
 func TestTrimTrailingLineEndings(t *testing.T) {
 	cases := []struct {
 		in          string
-		lf          bool
+		stripLF     bool
 		want        string
 		cr, removed int
 	}{
-		{"secret", false, "secret", 0, 0},
-		{"secret\n", false, "secret\n", 0, 0},
-		{"secret\r", false, "secret", 1, 0},
-		{"secret\r\n", false, "secret\n", 1, 0},
-		{"secret\r\r\n", false, "secret\n", 2, 0},
-		{"secret\r\n\n", false, "secret\n\n", 1, 0},
+		{"secret", true, "secret", 0, 0},
+		{"secret\n", true, "secret", 0, 1},
+		{"secret\r", true, "secret", 1, 0},
 		{"secret\r\n", true, "secret", 1, 1},
-		{"secret\n\n", true, "secret", 0, 2},
+		{"secret\r\r\n", true, "secret", 2, 1},
 		{"secret\r\n\n", true, "secret", 1, 2},
+		{"secret\r\n", false, "secret\n", 1, 0},
+		{"secret\n\n", false, "secret\n\n", 0, 0},
 	}
 	for _, tc := range cases {
-		got, cr, removed := trimTrailingLineEndings([]byte(tc.in), tc.lf)
+		got, cr, removed := trimTrailingLineEndings([]byte(tc.in), tc.stripLF)
 		if string(got) != tc.want || cr != tc.cr || removed != tc.removed {
 			t.Errorf("trimTrailingLineEndings(%q, %v) = %q, %d, %d; want %q, %d, %d",
-				tc.in, tc.lf, got, cr, removed, tc.want, tc.cr, tc.removed)
+				tc.in, tc.stripLF, got, cr, removed, tc.want, tc.cr, tc.removed)
 		}
 	}
 }
 
-func TestCleanTrimsTrailingCR(t *testing.T) {
+func TestCleanTrimsTrailingCRLF(t *testing.T) {
 	v := newTestVault(t)
 	if err := v.store("token", []byte("secret\r\n")); err != nil {
 		t.Fatal(err)
@@ -60,29 +59,6 @@ func TestCleanTrimsTrailingCR(t *testing.T) {
 	}
 	if stderr != "" {
 		t.Fatalf("unexpected stderr: %s", stderr)
-	}
-	if !strings.Contains(stdout, "cleaned token: removed 1 CR, 0 LF") {
-		t.Fatalf("stdout = %q", stdout)
-	}
-
-	got, err := v.get("token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "secret\n" {
-		t.Fatalf("value = %q, want %q", got, "secret\n")
-	}
-}
-
-func TestCleanWithLF(t *testing.T) {
-	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\r\n")); err != nil {
-		t.Fatal(err)
-	}
-
-	stdout, _, err := runRoot(t, v, "clean", "--lf")
-	if err != nil {
-		t.Fatal(err)
 	}
 	if !strings.Contains(stdout, "cleaned token: removed 1 CR, 1 LF") {
 		t.Fatalf("stdout = %q", stdout)
@@ -97,17 +73,17 @@ func TestCleanWithLF(t *testing.T) {
 	}
 }
 
-func TestCleanDryRunDoesNotWrite(t *testing.T) {
+func TestCleanTrimsTrailingLF(t *testing.T) {
 	v := newTestVault(t)
-	if err := v.store("token", []byte("secret\r")); err != nil {
+	if err := v.store("token", []byte("secret\n")); err != nil {
 		t.Fatal(err)
 	}
 
-	stdout, _, err := runRoot(t, v, "clean", "--dry-run")
+	stdout, _, err := runRoot(t, v, "clean")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout, "would clean token: removed 1 CR, 0 LF") {
+	if !strings.Contains(stdout, "cleaned token: removed 0 CR, 1 LF") {
 		t.Fatalf("stdout = %q", stdout)
 	}
 
@@ -115,19 +91,42 @@ func TestCleanDryRunDoesNotWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "secret\r" {
+	if string(got) != "secret" {
+		t.Fatalf("value = %q, want %q", got, "secret")
+	}
+}
+
+func TestCleanDryRunDoesNotWrite(t *testing.T) {
+	v := newTestVault(t)
+	if err := v.store("token", []byte("secret\r\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, err := runRoot(t, v, "clean", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "would clean token: removed 1 CR, 1 LF") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+
+	got, err := v.get("token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "secret\r\n" {
 		t.Fatalf("dry run changed value to %q", got)
 	}
 }
 
-func TestCleanLFKeepsPEMFinalNewline(t *testing.T) {
+func TestCleanKeepsPEMFinalNewline(t *testing.T) {
 	v := newTestVault(t)
 	pem := []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
 	if err := v.store("key", pem); err != nil {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, err := runRoot(t, v, "clean", "--lf")
+	stdout, stderr, err := runRoot(t, v, "clean")
 	if err != nil {
 		t.Fatal(err)
 	}
