@@ -62,19 +62,20 @@ func newRoot(name string) *cobra.Command {
 		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Long: `Manage the age-encrypted vault in ~/.secrets.
+		Long: `Age-encrypted secrets for the shell.
 
-Secrets are one file per name (<name>.age). The vault directory, age identity
-and recipient can be overridden with SECRETS_DIR, AGE_IDENTITY and
-AGE_RECIPIENT.
-
-After a successful store, SESAME_POST_STORE (if set) is run as a shell command
-with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
+Secrets are stored as one age file per name in ~/.secrets by default.`,
 	}
+
+	root.AddGroup(
+		&cobra.Group{ID: "secrets", Title: "Secrets:"},
+		&cobra.Group{ID: "tools", Title: "Tools:"},
+	)
 
 	list := &cobra.Command{
 		Use:               "list",
 		Aliases:           []string{"ls"},
+		GroupID:           "secrets",
 		Short:             "List secret names",
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -95,6 +96,7 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 
 	get := &cobra.Command{
 		Use:               "get <name>",
+		GroupID:           "secrets",
 		Short:             "Decrypt a secret to stdout",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeNames(v),
@@ -113,9 +115,14 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 
 	store := &cobra.Command{
 		Use:               "store <name>",
+		GroupID:           "secrets",
 		Short:             "Encrypt a secret from stdin or a hidden prompt",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeNames(v),
+		Long: `Encrypt a secret from stdin or a hidden prompt.
+
+After a successful store, SESAME_POST_STORE (if set) is run as a shell command
+with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			if !vault.ValidName(name) {
@@ -141,9 +148,14 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 
 	env := &cobra.Command{
 		Use:               "env [filter]",
+		GroupID:           "tools",
 		Short:             "Print export statements for mapped keys",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeNames(v),
+		Long: `Print export statements for names listed in the env mapping file.
+
+The mapping file is $XDG_CONFIG_HOME/sesame/env (or SESAME_ENV_FILE), with one
+secret-name=ENV_VAR per line.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filter := ""
 			if len(args) == 1 {
@@ -177,6 +189,7 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 
 	pushGH := &cobra.Command{
 		Use:                "push-gh <store-name> <gh-secret-name> [gh secret set flags...]",
+		GroupID:            "tools",
 		Short:              "Push a secret to GitHub Actions without printing it",
 		DisableFlagParsing: true,
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -212,7 +225,9 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 		},
 	}
 
-	root.AddCommand(list, get, store, env, pushGH, newCleanCmd(v))
+	cleanCmd := newCleanCmd(v)
+	cleanCmd.GroupID = "tools"
+	root.AddCommand(list, get, store, env, pushGH, cleanCmd)
 	return root
 }
 
