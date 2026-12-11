@@ -196,7 +196,7 @@ with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 		},
 	}
 
-	root.AddCommand(list, get, store, env, pushGH)
+	root.AddCommand(list, get, store, env, pushGH, newCleanCmd(v))
 	return root
 }
 

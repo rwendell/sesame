@@ -13,10 +13,18 @@ sm store my-token               # hidden prompt, or pipe the value in
 sm env                          # export statements for mapped keys
 sm env openrouter               # filter by name
 sm push-gh my-token MY_TOKEN --repo rwendell/dotfiles
+sm clean --dry-run              # show trailing CR removals
+sm clean                        # strip trailing CRs from text secrets
+sm clean --lf token-name        # also strip trailing newlines
 ```
 
 `get`, `store`, `env` and the first argument of `push-gh` complete from the
 vault, filtered by prefix.
+
+`clean` removes trailing carriage returns from text secrets. It skips binary
+values, re-encrypts changed files in place, and runs the post-store hook. Use
+`sm clean --dry-run` to preview. `--lf` also strips trailing newlines; PEM keys
+and certificates keep one newline because some formats require it.
 
 ## Vault
 
