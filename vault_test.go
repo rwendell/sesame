@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -50,6 +52,88 @@ func TestStoreGetRoundTrip(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("file mode = %o, want 600", perm)
+	}
+}
+
+func TestStoreDerivesRecipient(t *testing.T) {
+	v := newTestVault(t)
+	v.recipient = ""
+
+	if err := v.store("derived", []byte("value")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := v.get("derived")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "value" {
+		t.Fatalf("got %q, want %q", got, "value")
+	}
+}
+
+func TestResolveIdentity(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("AGE_IDENTITY", "")
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
+
+	want := filepath.Join(home, ".config", "age", "keys.txt")
+	if got := resolveIdentity(home); got != want {
+		t.Fatalf("default identity = %q, want %q", got, want)
+	}
+
+	chezmoiKey := filepath.Join(home, ".config", "chezmoi", "key.txt")
+	if err := os.MkdirAll(filepath.Dir(chezmoiKey), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chezmoiKey, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveIdentity(home); got != chezmoiKey {
+		t.Fatalf("chezmoi identity = %q, want %q", got, chezmoiKey)
+	}
+
+	t.Setenv("SOPS_AGE_KEY_FILE", "/tmp/sops-key")
+	if got := resolveIdentity(home); got != "/tmp/sops-key" {
+		t.Fatalf("sops identity = %q, want /tmp/sops-key", got)
+	}
+
+	t.Setenv("AGE_IDENTITY", "/tmp/explicit-key")
+	if got := resolveIdentity(home); got != "/tmp/explicit-key" {
+		t.Fatalf("explicit identity = %q, want /tmp/explicit-key", got)
+	}
+}
+
+func TestPostStoreHook(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "hook-arg")
+	script := filepath.Join(dir, "hook.sh")
+	body := "#!/bin/sh\nprintf '%s' \"$1\" > " + shQuote(target) + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SESAME_POST_STORE", shQuote(script))
+
+	path := filepath.Join(dir, "secret.age")
+	var stderr bytes.Buffer
+	runPostStore(path, "secret", io.Discard, &stderr)
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %s", stderr.String())
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != path {
+		t.Fatalf("hook arg = %q, want %q", got, path)
+	}
+}
+
+func TestPostStoreHookFailureWarns(t *testing.T) {
+	t.Setenv("SESAME_POST_STORE", "false")
+	var stderr bytes.Buffer
+	runPostStore("path", "name", io.Discard, &stderr)
+	if !strings.Contains(stderr.String(), "warning: post-store hook failed") {
+		t.Fatalf("stderr = %q, want warning", stderr.String())
 	}
 }
 

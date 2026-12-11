@@ -20,15 +20,37 @@ vault, filtered by prefix.
 
 ## Vault
 
-Defaults match the existing Chezmoi setup:
+The vault is just a directory of age files, so it works with any dotfile
+manager or none at all.
+
+Defaults:
 
 - vault: `~/.secrets/<name>.age`
-- identity: `~/.config/chezmoi/key.txt`
-- recipient: the public age recipient in `vault.go`
+- identity: `AGE_IDENTITY`, then `SOPS_AGE_KEY_FILE`, then the first existing
+  file in `~/.config/age/keys.txt`, `~/.config/chezmoi/key.txt` and
+  `~/.config/sops/age/keys.txt`
+- recipient: `AGE_RECIPIENT`, otherwise derived from the X25519 identity
 
 Override with `SECRETS_DIR`, `AGE_IDENTITY` and `AGE_RECIPIENT`. `store` uses
 the `age` Go library directly, so plaintext never touches disk and no external
-`age` binary is needed.
+`age` binary is needed. If you do not have an age identity yet, create one with
+`age-keygen -o ~/.config/age/keys.txt`.
+
+## Dotfile managers
+
+`store` only writes the ciphertext. To let your manager track it, set
+`SESAME_POST_STORE` to a shell command. The stored path is appended to the
+command and also exported as `$SESAME_PATH`; `$SESAME_NAME` holds the vault
+name.
+
+```bash
+export SESAME_POST_STORE='chezmoi add'
+export SESAME_POST_STORE='yadm add'
+export SESAME_POST_STORE='git -C ~/.secrets add'
+```
+
+The hook runs after each successful store. A hook failure is a warning, not a
+failed store, because the secret is already written.
 
 ## Install
 

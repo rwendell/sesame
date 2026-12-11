@@ -54,7 +54,10 @@ func newRoot(name string) *cobra.Command {
 
 Secrets are one file per name (<name>.age). The vault directory, age identity
 and recipient can be overridden with SECRETS_DIR, AGE_IDENTITY and
-AGE_RECIPIENT.`,
+AGE_RECIPIENT.
+
+After a successful store, SESAME_POST_STORE (if set) is run as a shell command
+with the stored path appended; $SESAME_PATH and $SESAME_NAME are also set.`,
 	}
 
 	list := &cobra.Command{
@@ -118,12 +121,7 @@ AGE_RECIPIENT.`,
 			}
 
 			path := v.path(name)
-			if _, err := exec.LookPath("chezmoi"); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: chezmoi not found; %s not added to the source state\n", path)
-			} else if out, err := exec.Command("chezmoi", "add", path).CombinedOutput(); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not add %s to the chezmoi source state: %v: %s\n",
-					path, err, strings.TrimSpace(string(out)))
-			}
+			runPostStore(path, name, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			fmt.Fprintf(cmd.ErrOrStderr(), "Stored encrypted: %s\n", path)
 			return nil
 		},
@@ -210,6 +208,29 @@ func readSecret(name string) ([]byte, error) {
 		return value, err
 	}
 	return io.ReadAll(os.Stdin)
+}
+
+// runPostStore notifies an optional dotfiles manager. The hook is a shell
+// command; the stored path is appended and also exposed as SESAME_PATH.
+func runPostStore(path, name string, stdout, stderr io.Writer) {
+	hook := os.Getenv("SESAME_POST_STORE")
+	if hook == "" {
+		return
+	}
+	cmd := exec.Command("sh", "-c", hook+` "$SESAME_PATH"`)
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "SESAME_PATH=") || strings.HasPrefix(entry, "SESAME_NAME=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	cmd.Env = append(env, "SESAME_PATH="+path, "SESAME_NAME="+name)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(stderr, "warning: post-store hook failed: %v\n", err)
+	}
 }
 
 func completeNames(v vault) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

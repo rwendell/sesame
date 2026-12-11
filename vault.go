@@ -13,9 +13,9 @@ import (
 	"filippo.io/age"
 )
 
-// The vault recipient is public material; the identity stays in the chezmoi
-// key file (or AGE_IDENTITY).
-const defaultRecipient = "age1wxg0pzhfc478h4stkcnm0ly5nv7976yd7c4nd3gu0ajm0pxdnu4scah2uv"
+// The vault below is deliberately manager-agnostic: it is just a directory of
+// age files. Identity discovery knows a few common locations, and syncing to a
+// dotfiles manager is an optional post-store hook.
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
@@ -31,15 +31,34 @@ func defaultVault() vault {
 	if dir == "" {
 		dir = filepath.Join(home, ".secrets")
 	}
-	identity := os.Getenv("AGE_IDENTITY")
-	if identity == "" {
-		identity = filepath.Join(home, ".config", "chezmoi", "key.txt")
+	return vault{
+		dir:       dir,
+		identity:  resolveIdentity(home),
+		recipient: os.Getenv("AGE_RECIPIENT"),
 	}
-	recipient := os.Getenv("AGE_RECIPIENT")
-	if recipient == "" {
-		recipient = defaultRecipient
+}
+
+// resolveIdentity returns the first explicitly configured identity, then the
+// first common age identity file that exists. The final fallback is the
+// conventional age location so the error message points somewhere useful.
+func resolveIdentity(home string) string {
+	if path := os.Getenv("AGE_IDENTITY"); path != "" {
+		return path
 	}
-	return vault{dir: dir, identity: identity, recipient: recipient}
+	if path := os.Getenv("SOPS_AGE_KEY_FILE"); path != "" {
+		return path
+	}
+	candidates := []string{
+		filepath.Join(home, ".config", "age", "keys.txt"),
+		filepath.Join(home, ".config", "chezmoi", "key.txt"),
+		filepath.Join(home, ".config", "sops", "age", "keys.txt"),
+	}
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return candidates[0]
 }
 
 func (v vault) path(name string) string {
@@ -92,6 +111,29 @@ func (v vault) identities() ([]age.Identity, error) {
 	return identities, nil
 }
 
+// encryptionRecipient uses AGE_RECIPIENT when set, otherwise derives the
+// recipient from the local identity so one config works for both reading and
+// writing.
+func (v vault) encryptionRecipient() (age.Recipient, error) {
+	if v.recipient != "" {
+		recipient, err := age.ParseX25519Recipient(v.recipient)
+		if err != nil {
+			return nil, fmt.Errorf("AGE_RECIPIENT: %w", err)
+		}
+		return recipient, nil
+	}
+	identities, err := v.identities()
+	if err != nil {
+		return nil, err
+	}
+	for _, identity := range identities {
+		if x25519, ok := identity.(*age.X25519Identity); ok {
+			return x25519.Recipient(), nil
+		}
+	}
+	return nil, errors.New("no recipient: set AGE_RECIPIENT or use an X25519 age identity")
+}
+
 func (v vault) get(name string) ([]byte, error) {
 	if !nameRE.MatchString(name) {
 		return nil, fmt.Errorf("invalid name %q: use letters, numbers, dot, underscore or dash", name)
@@ -126,9 +168,9 @@ func (v vault) store(name string, value []byte) error {
 	if err := v.ensureDir(); err != nil {
 		return err
 	}
-	recipient, err := age.ParseX25519Recipient(v.recipient)
+	recipient, err := v.encryptionRecipient()
 	if err != nil {
-		return fmt.Errorf("age recipient: %w", err)
+		return err
 	}
 
 	tmp, err := os.CreateTemp(v.dir, "."+name+".*.tmp")
