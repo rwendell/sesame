@@ -14,7 +14,11 @@ the full command; `sm` is an optional short alias.
 
 ## Install
 
-Go 1.22 or newer:
+Prebuilt binaries for Linux and macOS (amd64 and arm64) are attached to each
+[release](https://github.com/rwendell/sesame/releases). Unpack the archive and
+put `sesame` on your `PATH`; `sm` is an optional short symlink.
+
+With Go 1.22 or newer:
 
 ```bash
 go install github.com/rwendell/sesame@latest
