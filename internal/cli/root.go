@@ -108,8 +108,12 @@ Secrets are stored as one age file per name in ~/.secrets by default.`,
 			if err != nil {
 				return err
 			}
-			_, err = cmd.OutOrStdout().Write(value)
-			return err
+			out := cmd.OutOrStdout()
+			terminal := false
+			if file, ok := out.(*os.File); ok {
+				terminal = term.IsTerminal(int(file.Fd()))
+			}
+			return writeSecret(out, value, terminal)
 		},
 	}
 
@@ -229,6 +233,20 @@ secret-name=ENV_VAR per line.`,
 	cleanCmd.GroupID = "tools"
 	root.AddCommand(list, get, store, env, pushGH, cleanCmd)
 	return root
+}
+
+// writeSecret writes the raw value. On a terminal only, add a trailing newline
+// so the shell prompt does not indicate a missing final newline; pipes and
+// redirections still receive the exact stored bytes.
+func writeSecret(out io.Writer, value []byte, terminal bool) error {
+	if _, err := out.Write(value); err != nil {
+		return err
+	}
+	if terminal && len(value) > 0 && value[len(value)-1] != '\n' {
+		_, err := io.WriteString(out, "\n")
+		return err
+	}
+	return nil
 }
 
 func readSecret(name string) ([]byte, error) {

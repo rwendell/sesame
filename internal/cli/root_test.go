@@ -102,6 +102,29 @@ func TestShQuote(t *testing.T) {
 	}
 }
 
+func TestWriteSecretTerminalNewline(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    string
+		terminal bool
+		want     string
+	}{
+		{"terminal adds newline", "secret", true, "secret\n"},
+		{"terminal keeps existing newline", "secret\n", true, "secret\n"},
+		{"non-terminal preserves bytes", "secret", false, "secret"},
+		{"non-terminal keeps trailing CRLF", "secret\r\n", false, "secret\r\n"},
+	}
+	for _, tc := range cases {
+		var out bytes.Buffer
+		if err := writeSecret(&out, []byte(tc.value), tc.terminal); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if out.String() != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, out.String(), tc.want)
+		}
+	}
+}
+
 func TestVersion(t *testing.T) {
 	stdout, _, err := runRoot(t, newTestVault(t), "--version")
 	if err != nil {
