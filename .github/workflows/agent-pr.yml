@@ -49,5 +49,5 @@ jobs:
               fi
               ;;
           esac
-          base="${{ github.event.repository.default_branch }}"
+          base="${{ vars.AGENT_PR_BASE || github.event.repository.default_branch }}"
           gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$BRANCH" --title "$title" --body "$body" --reviewer rwendell
