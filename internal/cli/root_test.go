@@ -125,37 +125,6 @@ func TestWriteSecretTerminalNewline(t *testing.T) {
 	}
 }
 
-func TestInstallAliasBeside(t *testing.T) {
-	dir := t.TempDir()
-	exe := filepath.Join(dir, "sesame")
-	if err := os.WriteFile(exe, nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	installAliasBeside(exe)
-	target, err := os.Readlink(filepath.Join(dir, "sm"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if target != "sesame" {
-		t.Fatalf("sm target = %q, want sesame", target)
-	}
-
-	// An existing sm is left alone.
-	other := filepath.Join(t.TempDir(), "sesame")
-	otherDir := filepath.Dir(other)
-	if err := os.WriteFile(other, nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(otherDir, "sm"), []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	installAliasBeside(other)
-	got, err := os.ReadFile(filepath.Join(otherDir, "sm"))
-	if err != nil || string(got) != "keep" {
-		t.Fatalf("existing sm changed: %q, %v", got, err)
-	}
-}
-
 func TestListAlias(t *testing.T) {
 	v := newTestVault(t)
 	if err := v.Store("alpha", []byte("x")); err != nil {

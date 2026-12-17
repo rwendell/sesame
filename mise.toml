@@ -18,7 +18,7 @@ run = "go test ./..."
 depends = ["fmtcheck", "vet", "test"]
 
 [tasks.build]
-run = "go build -o bin/sesame ."
+run = "go build -o bin/sesame . && go build -o bin/sm ./cmd/sm"
 
 [tasks.release-check]
 run = "goreleaser check"

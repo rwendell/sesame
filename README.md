@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/rwendell/sesame.svg)](https://pkg.go.dev/github.com/rwendell/sesame)
 
 Age-encrypted secrets for the shell, with prefix-aware completion. `sesame` is
-the full command; on first run it creates an `sm` symlink beside itself.
+the full command and `sm` is the short alias.
 
 ## Features
 
@@ -18,17 +18,13 @@ the full command; on first run it creates an `sm` symlink beside itself.
 
 Prebuilt binaries for Linux and macOS (amd64 and arm64) are attached to each
 [release](https://github.com/rwendell/sesame/releases). Unpack the archive and
-put `sesame` on your `PATH`.
+put `sesame` and `sm` on your `PATH`.
 
 With Go 1.22 or newer:
 
 ```bash
-go install github.com/rwendell/sesame@latest
+go install github.com/rwendell/sesame/...@latest
 ```
-
-On first run, `sesame` creates an `sm` symlink in the same directory. If that
-directory is read-only, create it yourself:
-`ln -sf sesame /path/to/bin/sm`.
 
 From source:
 
