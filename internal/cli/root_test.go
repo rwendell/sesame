@@ -139,6 +139,64 @@ func TestListAlias(t *testing.T) {
 	}
 }
 
+func TestCompletionInstall(t *testing.T) {
+	cases := []struct {
+		shell    string
+		subdir   string
+		filename func(string) string
+	}{
+		{"fish", "fish/completions", func(n string) string { return n + ".fish" }},
+		{"bash", "bash-completion/completions", func(n string) string { return n }},
+		{"zsh", "zsh/site-functions", func(n string) string { return "_" + n }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.shell, func(t *testing.T) {
+			config := t.TempDir()
+			data := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", config)
+			t.Setenv("XDG_DATA_HOME", data)
+
+			stdout, stderr, err := runRoot(t, newTestVault(t), "completion", "install", tc.shell)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stderr != "" {
+				t.Fatalf("unexpected stderr: %s", stderr)
+			}
+			base := data
+			if tc.shell == "fish" {
+				base = config
+			}
+			dir := filepath.Join(base, tc.subdir)
+			for _, name := range []string{"sesame", "sm"} {
+				path := filepath.Join(dir, tc.filename(name))
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(body) == 0 || !strings.Contains(string(body), name) {
+					t.Fatalf("%s completion looks wrong", name)
+				}
+				if !strings.Contains(stdout, path) {
+					t.Fatalf("stdout %q missing %s", stdout, path)
+				}
+			}
+		})
+	}
+}
+
+func TestCompletionInstallDetectsShell(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("SHELL", "/usr/bin/fish")
+	if _, _, err := runRoot(t, newTestVault(t), "completion", "install"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(config, "fish", "completions", "sesame.fish")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVersion(t *testing.T) {
 	stdout, _, err := runRoot(t, newTestVault(t), "--version")
 	if err != nil {

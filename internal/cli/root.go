@@ -231,8 +231,118 @@ secret-name=ENV_VAR per line.`,
 
 	cleanCmd := newCleanCmd(v)
 	cleanCmd.GroupID = "tools"
-	root.AddCommand(list, get, store, env, pushGH, cleanCmd)
+	root.AddCommand(list, get, store, env, pushGH, cleanCmd, newCompletionCmd())
 	return root
+}
+
+func newCompletionCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "completion",
+		Short:             "Generate or install shell completions",
+		Args:              cobra.NoArgs,
+		ValidArgsFunction: cobra.NoFileCompletions,
+	}
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		shell := shell
+		cmd.AddCommand(&cobra.Command{
+			Use:               shell,
+			Short:             "Generate the " + shell + " completion script",
+			Args:              cobra.NoArgs,
+			ValidArgsFunction: cobra.NoFileCompletions,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				return writeCompletion(cmd.Root(), shell, cmd.OutOrStdout())
+			},
+		})
+	}
+	cmd.AddCommand(&cobra.Command{
+		Use:               "install [bash|zsh|fish]",
+		Short:             "Install completions for sesame and sm",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: cobra.FixedCompletions([]string{"bash", "zsh", "fish"}, cobra.ShellCompDirectiveNoFileComp),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			shell := filepath.Base(os.Getenv("SHELL"))
+			if len(args) == 1 {
+				shell = args[0]
+			}
+			dir, err := completionDir(shell)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			for _, name := range []string{"sesame", "sm"} {
+				var buf bytes.Buffer
+				if err := writeCompletion(newRoot(name), shell, &buf); err != nil {
+					return err
+				}
+				filename := name
+				switch shell {
+				case "fish":
+					filename += ".fish"
+				case "zsh":
+					filename = "_" + filename
+				}
+				path := filepath.Join(dir, filename)
+				if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), path)
+			}
+			if shell == "zsh" {
+				fmt.Fprintf(cmd.OutOrStdout(), "ensure %s is in fpath before compinit\n", dir)
+			}
+			return nil
+		},
+	})
+	return cmd
+}
+
+func writeCompletion(root *cobra.Command, shell string, out io.Writer) error {
+	switch shell {
+	case "bash":
+		return root.GenBashCompletionV2(out, true)
+	case "zsh":
+		return root.GenZshCompletion(out)
+	case "fish":
+		return root.GenFishCompletion(out, true)
+	case "powershell":
+		return root.GenPowerShellCompletionWithDesc(out)
+	default:
+		return fmt.Errorf("unsupported shell %q: use bash, zsh, or fish", shell)
+	}
+}
+
+func completionDir(shell string) (string, error) {
+	var base, remainder string
+	switch shell {
+	case "fish":
+		base = envOr("XDG_CONFIG_HOME", ".config")
+		remainder = filepath.Join("fish", "completions")
+	case "bash":
+		base = envOr("XDG_DATA_HOME", filepath.Join(".local", "share"))
+		remainder = filepath.Join("bash-completion", "completions")
+	case "zsh":
+		base = envOr("XDG_DATA_HOME", filepath.Join(".local", "share"))
+		remainder = filepath.Join("zsh", "site-functions")
+	default:
+		return "", fmt.Errorf("unsupported shell %q: use bash, zsh, or fish", shell)
+	}
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, base)
+	}
+	return filepath.Join(base, remainder), nil
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
 
 // writeSecret writes the raw value. On a terminal only, add a trailing newline

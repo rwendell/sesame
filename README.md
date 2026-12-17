@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/rwendell/sesame.svg)](https://pkg.go.dev/github.com/rwendell/sesame)
 
 Age-encrypted secrets for the shell, with prefix-aware completion. `sesame` is
-the full command and `sm` is the short alias.
+the full command; `sm` is an optional short alias.
 
 ## Features
 
@@ -18,12 +18,15 @@ the full command and `sm` is the short alias.
 
 Prebuilt binaries for Linux and macOS (amd64 and arm64) are attached to each
 [release](https://github.com/rwendell/sesame/releases). Unpack the archive and
-put `sesame` and `sm` on your `PATH`.
+put `sesame` on your `PATH`; `sm` is an optional short symlink.
 
 With Go 1.22 or newer:
 
 ```bash
-go install github.com/rwendell/sesame/...@latest
+go install github.com/rwendell/sesame@latest
+
+# Optional short alias (use $(go env GOBIN)/sesame if GOBIN is set):
+ln -sf "$(go env GOPATH)/bin/sesame" ~/.local/bin/sm
 ```
 
 From source:
@@ -38,12 +41,12 @@ mise run build
 Shell completion:
 
 ```bash
-sesame completion fish > ~/.config/fish/completions/sesame.fish
-sm completion fish > ~/.config/fish/completions/sm.fish
+sesame completion install        # detect the shell
+sesame completion install fish   # or bash, zsh
 ```
 
-Bash and zsh work with `sesame completion bash|zsh`; see
-`sesame completion --help`.
+This installs completions for both `sesame` and `sm`. To print a script instead,
+use `sesame completion bash|zsh|fish|powershell`; see `sesame completion --help`.
 
 ## Commands
 
