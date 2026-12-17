@@ -23,6 +23,7 @@ var version = "dev"
 
 // Main runs the CLI.
 func Main() {
+	installAlias()
 	name := invokedName()
 	if err := newRoot(name).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, name+":", err)
@@ -51,6 +52,27 @@ func invokedName() string {
 		return name
 	}
 	return "sesame"
+}
+
+// installAlias creates the "sm" symlink beside the binary on first run.
+func installAlias() {
+	path, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		return
+	}
+	installAliasBeside(path)
+}
+
+func installAliasBeside(exe string) {
+	abs, err := filepath.Abs(exe)
+	if err != nil || filepath.Base(abs) != "sesame" {
+		return
+	}
+	link := filepath.Join(filepath.Dir(abs), "sm")
+	if _, err := os.Lstat(link); err == nil {
+		return
+	}
+	_ = os.Symlink("sesame", link)
 }
 
 func newRoot(name string) *cobra.Command {
