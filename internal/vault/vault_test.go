@@ -121,6 +121,45 @@ func TestNamesSortedAndIgnoresOtherFiles(t *testing.T) {
 	}
 }
 
+func TestEntriesSortedWithMetadata(t *testing.T) {
+	v := newTestVault(t)
+	for _, name := range []string{"zebra", "alpha", "middle"} {
+		if err := v.Store(name, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(v.Dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := v.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("got %d entries, want 3", len(entries))
+	}
+	wantNames := []string{"alpha", "middle", "zebra"}
+	for i, entry := range entries {
+		if entry.Name != wantNames[i] {
+			t.Fatalf("entry %d name = %q, want %q", i, entry.Name, wantNames[i])
+		}
+		info, err := os.Stat(v.Path(entry.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.Mode != info.Mode() {
+			t.Errorf("%s mode = %v, want %v", entry.Name, entry.Mode, info.Mode())
+		}
+		if entry.Size != info.Size() {
+			t.Errorf("%s size = %d, want %d", entry.Name, entry.Size, info.Size())
+		}
+		if !entry.ModTime.Equal(info.ModTime()) {
+			t.Errorf("%s mod time = %v, want %v", entry.Name, entry.ModTime, info.ModTime())
+		}
+	}
+}
+
 func TestStoreRejectsInvalidName(t *testing.T) {
 	v := newTestVault(t)
 	for _, name := range []string{"", "bad/name", "bad name", "../escape"} {

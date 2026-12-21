@@ -52,6 +52,7 @@ use `sesame completion bash|zsh|fish|powershell`; see `sesame completion --help`
 
 ```bash
 sm list                         # list secret names (alias: sm ls)
+sm list -l                      # include mode, ciphertext size, and mtime
 sm get github-token             # decrypt to stdout
 sm store my-token               # hidden prompt, or pipe the value in
 sm env                          # export statements for mapped keys

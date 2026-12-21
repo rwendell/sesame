@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -136,6 +137,50 @@ func TestListAlias(t *testing.T) {
 	}
 	if stdout != "alpha\n" {
 		t.Fatalf("ls output = %q, want alpha", stdout)
+	}
+}
+
+func TestListLong(t *testing.T) {
+	v := newTestVault(t)
+	if err := v.Store("alpha", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(v.Path("alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := runRoot(t, v, "list", "-l")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stderr != "" {
+		t.Fatalf("unexpected stderr: %s", stderr)
+	}
+	fields := strings.Fields(stdout)
+	wantModTime := info.ModTime().Local().Format("2006-01-02 15:04")
+	if len(fields) != 5 {
+		t.Fatalf("list -l output = %q, want 5 fields", stdout)
+	}
+	if fields[0] != "-rw-------" {
+		t.Fatalf("mode = %q, want -rw-------", fields[0])
+	}
+	if fields[1] != fmt.Sprint(info.Size()) {
+		t.Fatalf("size = %q, want %d", fields[1], info.Size())
+	}
+	if fields[2]+" "+fields[3] != wantModTime {
+		t.Fatalf("mtime = %q, want %q", fields[2]+" "+fields[3], wantModTime)
+	}
+	if fields[4] != "alpha" {
+		t.Fatalf("name = %q, want alpha", fields[4])
+	}
+
+	stdout, _, err = runRoot(t, v, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != "alpha\n" {
+		t.Fatalf("list output = %q, want alpha", stdout)
 	}
 }
 

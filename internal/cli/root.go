@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -72,6 +73,7 @@ Secrets are stored as one age file per name in ~/.secrets by default.`,
 		&cobra.Group{ID: "tools", Title: "Tools:"},
 	)
 
+	var listLong bool
 	list := &cobra.Command{
 		Use:               "list",
 		Aliases:           []string{"ls"},
@@ -83,16 +85,31 @@ Secrets are stored as one age file per name in ~/.secrets by default.`,
 			if err := v.EnsureDir(); err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
+			if listLong {
+				entries, err := v.Entries()
+				if err != nil {
+					return err
+				}
+				w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+				for _, entry := range entries {
+					fmt.Fprintf(w, "%s\t%d\t%s\t%s\n",
+						entry.Mode, entry.Size,
+						entry.ModTime.Local().Format("2006-01-02 15:04"), entry.Name)
+				}
+				return w.Flush()
+			}
 			names, err := v.Names()
 			if err != nil {
 				return err
 			}
 			for _, name := range names {
-				fmt.Fprintln(cmd.OutOrStdout(), name)
+				fmt.Fprintln(out, name)
 			}
 			return nil
 		},
 	}
+	list.Flags().BoolVarP(&listLong, "long", "l", false, "show mode, ciphertext size, and modification time")
 
 	get := &cobra.Command{
 		Use:               "get <name>",
