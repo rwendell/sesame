@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 )
@@ -102,6 +103,45 @@ func (v Vault) Names() ([]string, error) {
 	}
 	sort.Strings(names)
 	return names, nil
+}
+
+// Entry describes a secret ciphertext file without decrypting it.
+type Entry struct {
+	Name    string
+	Mode    os.FileMode
+	Size    int64
+	ModTime time.Time
+}
+
+// Entries returns metadata for each secret in the vault, sorted by name. A
+// missing vault is an empty vault.
+func (v Vault) Entries() ([]Entry, error) {
+	entries, err := os.ReadDir(v.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".age") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Entry{
+			Name:    strings.TrimSuffix(name, ".age"),
+			Mode:    info.Mode(),
+			Size:    info.Size(),
+			ModTime: info.ModTime(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func (v Vault) identities() ([]age.Identity, error) {
