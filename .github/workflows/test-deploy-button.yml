@@ -32,7 +32,6 @@ jobs:
               gh pr comment "${PR}" -R "${REPO}" --body "!test-deploy"
               ;;
             rollback)
-              gh pr edit "${PR}" -R "${REPO}" --remove-label test-deploy >/dev/null 2>&1 || true
               gh pr comment "${PR}" -R "${REPO}" --body "!test-rollback"
               ;;
             *)
